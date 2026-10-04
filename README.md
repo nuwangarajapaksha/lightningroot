@@ -5,7 +5,7 @@ A document & image analysis tools website built with **PHP, JavaScript, HTML, Ta
 ## What's included
 
 - Responsive marketing site (home and about) with header, mobile nav, footer, and a contact form built into the footer.
-- **21 fully working image-analysis gauges**, computed live in the browser on canvas — no server-side image processing needed:
+- **21 fully working image-analysis gauges**, computed live in the browser on canvas — no server-side image processing needed:*
   1. Histogram
   2. RGB Histogram
   3. Luma Histogram
