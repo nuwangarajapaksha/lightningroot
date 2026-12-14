@@ -1,15 +1,17 @@
 <?php
 $pageTitle = 'Document and Image Tools';
-$pageDescription = 'LightningRoot offers browser-based Image Analysis Gauges and a File Converter, with document scanning, editing, captions, subtitles, and API access on the roadmap.';
+$pageDescription = 'LightningRoot offers image analysis, browser-based file conversion, AI-generated keywords and hashtags, and caption and subtitle tools.';
 require_once __DIR__ . '/../includes/header.php';
 
 $services = [
   ['Image Analysis Gauges', 'Live now', 'Measure exposure, color, sharpness, noise, contrast, frequency, and more directly in your browser.', 'analyze.php', 'bg-brand-600'],
   ['File Conversion', 'Live now', 'Convert common image, PDF, document, media, archive, and spreadsheet formats in your browser.', 'converter.php', 'bg-emerald-600'],
+  ['Keyword and Hashtag Generator', 'Live now', 'Create relevant keywords and hashtags from images, audio, and video.', 'keywords.php', 'bg-violet-600'],
+  ['Captions and Subtitles', 'Live now', 'Write image captions and alt text or generate editable audio/video subtitles.', 'captions.php', 'bg-cyan-600'],
   ['Document Scanning', 'Coming soon', 'Turn scans into organized, searchable digital documents.', null, 'bg-slate-800'],
   ['Image and PDF Editing', 'Coming soon', 'Make practical edits, pages, crops, and exports in one focused workspace.', null, 'bg-slate-800'],
-  ['Subtitles and Captions', 'Coming soon', 'Prepare accessible captions and subtitles for the content you create.', null, 'bg-slate-800'],
   ['API Access', 'Coming soon', 'Connect LightningRoot capabilities to your own tools and workflows.', null, 'bg-slate-800'],
+  ['Batch Processing', 'Coming soon', 'Apply common media workflows to groups of files.', null, 'bg-slate-800'],
 ];
 $liveServices = count(array_filter($services, static fn (array $service): bool => $service[1] === 'Live now'));
 $upcomingServices = count($services) - $liveServices;
@@ -33,7 +35,7 @@ $upcomingServices = count($services) - $liveServices;
         <div class="max-w-xl">
           <p class="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.22em] text-brand-700"><span class="h-2 w-2 rounded-full bg-emerald-500"></span> LightningRoot platform</p>
           <h1 class="mt-5 text-4xl sm:text-6xl font-extrabold tracking-[-0.04em] leading-[.98] text-slate-950">Make every file<br><span class="text-brand-600">more legible.</span></h1>
-          <p class="mt-5 max-w-lg text-base sm:text-lg leading-7 text-slate-600">A growing workspace for understanding and transforming files. Explore 21 browser-based Image Analysis Gauges or convert common file formats locally.</p>
+          <p class="mt-5 max-w-lg text-base sm:text-lg leading-7 text-slate-600">A growing workspace for understanding and transforming files. Explore image gauges, convert files in your browser, or generate media keywords, captions, and subtitles.</p>
           <div class="mt-7 flex flex-col sm:flex-row gap-3">
             <a href="<?= htmlspecialchars(public_url('analyze.php')) ?>#image-upload" class="inline-flex justify-center items-center rounded-xl bg-brand-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-brand-600/20 hover:bg-brand-700 transition">Explore Image Gauges</a>
             <a href="<?= htmlspecialchars(public_url('converter.php')) ?>" class="inline-flex justify-center items-center rounded-xl border border-slate-300 bg-white px-6 py-3.5 font-bold text-slate-700 hover:border-brand-300 hover:text-brand-700 transition">Convert a file</a>
@@ -59,7 +61,7 @@ $upcomingServices = count($services) - $liveServices;
 
   <section class="border-y border-slate-800 bg-slate-950 text-white">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
-      <div class="flex items-end justify-between gap-6 mb-8 flex-wrap"><div><p class="text-xs font-bold uppercase tracking-[0.22em] text-brand-300">Platform status / 2026</p><h2 class="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight">The toolkit, at a glance.</h2></div><p class="max-w-sm text-sm leading-6 text-slate-400">Two services are ready today. The rest are being shaped into focused, useful tools.</p></div>
+      <div class="flex items-end justify-between gap-6 mb-8 flex-wrap"><div><p class="text-xs font-bold uppercase tracking-[0.22em] text-brand-300">Platform status / 2026</p><h2 class="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight">The toolkit, at a glance.</h2></div><p class="max-w-sm text-sm leading-6 text-slate-400">Four services are ready today. The rest are being shaped into focused, useful tools.</p></div>
       <div class="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/70">
         <table class="w-full min-w-[760px] text-left">
           <caption class="sr-only">LightningRoot platform service snapshot</caption>
@@ -82,7 +84,7 @@ $upcomingServices = count($services) - $liveServices;
 
   <section class="bg-slate-50 border-y border-slate-100" id="services">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
-      <div class="flex items-end justify-between gap-6 mb-10 flex-wrap"><div><p class="text-sm font-bold uppercase tracking-[0.18em] text-brand-600">Service map</p><h2 class="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">What LightningRoot is becoming</h2></div><p class="max-w-md text-sm leading-6 text-slate-500">Only one service is live today. The others are intentionally staged so every new page can be useful, fast, and discoverable.</p></div>
+      <div class="flex items-end justify-between gap-6 mb-10 flex-wrap"><div><p class="text-sm font-bold uppercase tracking-[0.18em] text-brand-600">Service map</p><h2 class="mt-3 text-3xl font-extrabold tracking-tight text-slate-900">What LightningRoot is becoming</h2></div><p class="max-w-md text-sm leading-6 text-slate-500">Four focused tools are live today, with more services planned for later.</p></div>
       <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
         <?php foreach ($services as $service): $isLive = $service[1] === 'Live now'; ?>
           <article class="relative flex min-h-56 flex-col rounded-2xl border <?= $isLive ? 'border-brand-200 bg-white shadow-lg shadow-brand-100/60' : 'border-slate-200 bg-white/70' ?> p-6">

@@ -414,6 +414,7 @@ document.getElementById('saveBtn').addEventListener('click', async () => {
           const loginLink = document.createElement('a');
           loginLink.className = 'font-semibold text-brand-600 underline ml-1';
           loginLink.href = window.lightningRootLoginUrl;
+          loginLink.dataset.authOpen = 'login';
           loginLink.textContent = 'Log in';
           msg.append(loginLink);
         }

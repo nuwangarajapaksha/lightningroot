@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/auth.php';
+require_once __DIR__ . '/../../config/mailer.php';
 require_admin();
 
 $admin = current_user();
@@ -27,12 +28,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = trim($_POST['name'] ?? '');
     $email = strtolower(trim($_POST['email'] ?? ''));
     $role = ($_POST['role'] ?? 'user') === 'admin' ? 'admin' : 'user';
-    $password = $_POST['password'] ?? '';
+    $password = post_string('password');
 
     try {
       if ($action === 'create') {
-        if ($name === '' || strlen($name) > 120 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 180 || strlen($password) < 8) {
-          throw new RuntimeException('Enter a valid name, email, and password of at least 8 characters.');
+        if ($name === '' || strlen($name) > 120 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 180) {
+          throw new RuntimeException('Enter a valid name and email address.');
+        }
+        if (($passwordError = strong_password_error($password)) !== null) {
+          throw new RuntimeException($passwordError);
         }
         if ($role === 'admin' && !$isSuperuser) {
           throw new RuntimeException('Only the Superuser can add admins.');
@@ -44,6 +48,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       }
 
       if ($action === 'update') {
+        if ($password !== '') {
+          throw new RuntimeException('Use Send reset link to help a user reset their password.');
+        }
         if ($userId < 1 || $name === '' || strlen($name) > 120 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 180) {
           throw new RuntimeException('Enter a valid name and email address.');
         }
@@ -80,17 +87,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($existingRole === 'admin' && $role !== 'admin' && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn() <= 1) {
           throw new RuntimeException('You must keep at least one admin.');
         }
-        if ($password !== '' && strlen($password) < 8) {
-          throw new RuntimeException('A new password must be at least 8 characters.');
-        }
-
         $params = [':id' => $userId, ':name' => $name, ':email' => $email, ':role' => $role, ':status' => $status];
-        $passwordSql = '';
-        if ($password !== '') {
-          $passwordSql = ', password_hash = :password_hash';
-          $params[':password_hash'] = password_hash($password, PASSWORD_DEFAULT);
-        }
-        $stmt = $pdo->prepare("UPDATE users SET name = :name, email = :email, role = :role, status = :status$passwordSql WHERE id = :id");
+        $stmt = $pdo->prepare('UPDATE users SET name = :name, email = :email, role = :role, status = :status WHERE id = :id');
         $stmt->execute($params);
         if ($userId === (int)$admin['id']) {
           $_SESSION['user']['name'] = $name;
@@ -98,6 +96,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         log_activity($pdo, (int)$admin['id'], 'admin_update_user', ['user_id' => $userId, 'role' => $role]);
         $redirect(['message' => 'updated']);
+      }
+
+      if ($action === 'send_reset_link') {
+        if ($userId < 1) {
+          throw new RuntimeException('Choose a valid user account.');
+        }
+        $stmt = $pdo->prepare('SELECT email, status FROM users WHERE id = :id');
+        $stmt->execute([':id' => $userId]);
+        $targetUser = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$targetUser) {
+          throw new RuntimeException('User not found.');
+        }
+        if ($targetUser['status'] !== 'active') {
+          throw new RuntimeException('Password reset links can only be sent to active accounts.');
+        }
+        if (strcasecmp($targetUser['email'], $superuserEmail) === 0 && !$isSuperuser) {
+          throw new RuntimeException('Only the Superuser can send a reset link to the Superuser account.');
+        }
+        try {
+          assert_password_reset_mail_configured();
+        } catch (RuntimeException $e) {
+          app_log('error', 'Admin password reset email is not configured', ['reason' => $e->getMessage()]);
+          throw new RuntimeException('Password reset email is not configured. Check APP_BASE_URL and SMTP settings.');
+        }
+
+        $token = issue_password_reset_token($pdo, $userId);
+        try {
+          send_password_reset_email($targetUser['email'], $token);
+        } catch (PHPMailer\PHPMailer\Exception $e) {
+          revoke_password_reset_token($pdo, $userId, $token);
+          app_log('error', 'Admin password reset email delivery failed', [
+            'user_id' => $userId,
+            'error' => $e->getMessage(),
+          ]);
+          throw new RuntimeException('The password reset link could not be emailed. Check SMTP settings and try again.');
+        }
+
+        log_activity($pdo, (int)$admin['id'], 'admin_send_password_reset_link', ['user_id' => $userId]);
+        $redirect(['message' => 'reset_link_sent']);
       }
 
       if ($action === 'toggle_status') {
@@ -120,15 +157,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         log_activity($pdo, (int)$admin['id'], 'admin_change_user_status', ['user_id' => $userId, 'status' => $newStatus]);
         $redirect(['message' => $newStatus]);
       }
-    } catch (RuntimeException $e) {
-      $error = $e->getMessage();
     } catch (PDOException $e) {
       $error = $e->getCode() === '23505' ? 'That email address is already in use.' : 'Unable to save the user. Please try again.';
+    } catch (RuntimeException $e) {
+      $error = $e->getMessage();
     }
   }
 }
 
-$messages = ['created' => 'User created successfully.', 'updated' => 'User updated successfully.', 'active' => 'User activated successfully.', 'inactive' => 'User deactivated successfully.'];
+$messages = ['created' => 'User created successfully.', 'updated' => 'User updated successfully.', 'reset_link_sent' => 'A password reset link was sent to the user\'s email address.', 'active' => 'User activated successfully.', 'inactive' => 'User deactivated successfully.'];
 $status = $messages[$_GET['message'] ?? ''] ?? '';
 
 $countStmt = $pdo->prepare('SELECT COUNT(*) FROM users WHERE name ILIKE :search OR email ILIKE :search');
@@ -139,7 +176,9 @@ $page = min($page, $totalPages);
 $offset = ($page - 1) * $perPage;
 
 $stmt = $pdo->prepare('
-  SELECT u.id, u.name, u.email, u.role, u.status, u.created_at, u.last_login_at,
+  SELECT u.id, u.name, u.email, u.role, u.status,
+     CASE WHEN u.must_change_password THEN 1 ELSE 0 END AS must_change_password,
+     u.created_at, u.last_login_at,
      COUNT(up.id) AS upload_count
   FROM users u
   LEFT JOIN uploads up ON up.user_id = u.id
@@ -212,13 +251,13 @@ require_once __DIR__ . '/../../includes/header.php';
         <tbody>
           <?php foreach ($users as $u): $isProtectedUser = strcasecmp($u['email'], $superuserEmail) === 0; ?>
           <tr class="border-t border-slate-100 hover:bg-slate-50/70 transition-colors">
-            <td class="px-6 py-4"><div class="flex items-center gap-3"><span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl <?= $isProtectedUser ? 'bg-amber-100 text-amber-700' : 'bg-brand-50 text-brand-700' ?> font-bold"><?= $e(strtoupper(substr($u['name'], 0, 1))) ?></span><div><p class="font-semibold text-slate-800"><?= $e($u['name']) ?><?php if ($isProtectedUser): ?><span class="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">Superuser</span><?php endif; ?></p><p class="text-xs text-slate-500"><?= $e($u['email']) ?></p></div></div></td>
+            <td class="px-6 py-4"><div class="flex items-center gap-3"><span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl <?= $isProtectedUser ? 'bg-amber-100 text-amber-700' : 'bg-brand-50 text-brand-700' ?> font-bold"><?= $e(strtoupper(substr($u['name'], 0, 1))) ?></span><div><p class="font-semibold text-slate-800"><?= $e($u['name']) ?><?php if ($isProtectedUser): ?><span class="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">Superuser</span><?php endif; ?></p><p class="text-xs text-slate-500"><?= $e($u['email']) ?></p><?php if ((int)$u['must_change_password'] === 1): ?><p class="mt-1 text-[11px] font-semibold text-amber-700">Password change required</p><?php endif; ?></div></div></td>
             <td class="px-4 py-4"><span class="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold <?= $u['role']==='admin' ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-600' ?>"><?= $e($u['role'] === 'admin' && $isProtectedUser ? 'Superuser' : $u['role']) ?></span></td>
             <td class="px-4 py-4"><span class="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold <?= $u['status'] === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500' ?>"><?= $e(ucfirst($u['status'])) ?></span></td>
             <td class="px-4 py-4 text-slate-600"><?= (int)$u['upload_count'] ?></td>
             <td class="px-4 py-4 text-slate-500"><?= $e(date('M j, Y', strtotime($u['created_at']))) ?></td>
             <td class="px-4 py-4 text-slate-500"><?= $u['last_login_at'] ? $e(date('M j, Y g:ia', strtotime($u['last_login_at']))) : 'Never' ?></td>
-            <td class="px-6 py-4"><div class="flex items-center justify-end gap-3"><?php if (!$isProtectedUser || $isSuperuser): ?><button type="button" data-edit-user='<?= $e(json_encode(['id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'role' => $u['role'], 'status' => $u['status']], JSON_HEX_APOS | JSON_HEX_QUOT)) ?>' class="font-semibold text-brand-600 hover:text-brand-800">Edit</button><?php endif; ?><?php if (!$isProtectedUser): ?><form method="post" onsubmit="return confirm('Change this user account status?');"><input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>"><input type="hidden" name="action" value="toggle_status"><input type="hidden" name="user_id" value="<?= (int)$u['id'] ?>"><button class="font-semibold <?= $u['status'] === 'active' ? 'text-amber-600 hover:text-amber-800' : 'text-emerald-600 hover:text-emerald-800' ?>"><?= $u['status'] === 'active' ? 'Deactivate' : 'Activate' ?></button></form><?php else: ?><span class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6l-7-3Z"/><path stroke-linecap="round" d="m9.5 12 1.7 1.7 3.5-3.5"/></svg>Protected</span><?php endif; ?></div></td>
+            <td class="px-6 py-4"><div class="flex items-center justify-end gap-3"><?php if (!$isProtectedUser || $isSuperuser): ?><button type="button" data-edit-user='<?= $e(json_encode(['id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'role' => $u['role'], 'status' => $u['status']], JSON_HEX_APOS | JSON_HEX_QUOT)) ?>' class="font-semibold text-brand-600 hover:text-brand-800">Edit</button><?php endif; ?><?php if ((!$isProtectedUser || $isSuperuser) && $u['status'] === 'active'): ?><form method="post" onsubmit="return confirm('Send a password reset link to this user?');"><input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>"><input type="hidden" name="action" value="send_reset_link"><input type="hidden" name="user_id" value="<?= (int)$u['id'] ?>"><button class="font-semibold text-amber-700 hover:text-amber-900">Send reset link</button></form><?php endif; ?><?php if (!$isProtectedUser): ?><form method="post" onsubmit="return confirm('Change this user account status?');"><input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>"><input type="hidden" name="action" value="toggle_status"><input type="hidden" name="user_id" value="<?= (int)$u['id'] ?>"><button class="font-semibold <?= $u['status'] === 'active' ? 'text-amber-600 hover:text-amber-800' : 'text-emerald-600 hover:text-emerald-800' ?>"><?= $u['status'] === 'active' ? 'Deactivate' : 'Activate' ?></button></form><?php else: ?><span class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6l-7-3Z"/><path stroke-linecap="round" d="m9.5 12 1.7 1.7 3.5-3.5"/></svg>Protected</span><?php endif; ?></div></td>
           </tr>
           <?php endforeach; ?>
           <?php if (!$users): ?><tr><td colspan="7" class="px-6 py-14 text-center text-slate-500">No users found.</td></tr><?php endif; ?>
@@ -231,7 +270,7 @@ require_once __DIR__ . '/../../includes/header.php';
   <div id="createUserModal" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="createUserTitle">
     <div class="w-full max-w-md rounded-2xl bg-white shadow-2xl" data-modal-panel>
       <div class="flex items-start justify-between border-b border-slate-100 px-6 py-5"><div><h2 id="createUserTitle" class="text-lg font-bold text-slate-900">Add new user</h2><p class="mt-1 text-sm text-slate-500">Create a standard user or admin account.</p></div><button type="button" data-close-modal class="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-      <form method="post" class="space-y-4 p-6"><input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>"><input type="hidden" name="action" value="create"><label class="block"><span class="text-sm font-semibold text-slate-700">Full name</span><input name="name" type="text" maxlength="120" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Email address</span><input name="email" type="email" maxlength="180" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Password</span><input name="password" type="password" minlength="8" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><span class="mt-1 block text-xs text-slate-400">Use at least 8 characters.</span></label><label class="block"><span class="text-sm font-semibold text-slate-700">Account role</span><select name="role" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><option value="user">User</option><?php if ($isSuperuser): ?><option value="admin">Admin</option><?php endif; ?></select></label><div class="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" data-close-modal class="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button><button class="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700">Create user</button></div></form>
+      <form method="post" class="space-y-4 p-6"><input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>"><input type="hidden" name="action" value="create"><label class="block"><span class="text-sm font-semibold text-slate-700">Full name</span><input name="name" type="text" maxlength="120" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Email address</span><input name="email" type="email" maxlength="180" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Password</span><input name="password" type="password" minlength="8" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><span class="mt-1 block text-xs text-slate-400">At least 8 characters, with uppercase and lowercase letters, a number, and a symbol.</span></label><label class="block"><span class="text-sm font-semibold text-slate-700">Account role</span><select name="role" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><option value="user">User</option><?php if ($isSuperuser): ?><option value="admin">Admin</option><?php endif; ?></select></label><div class="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" data-close-modal class="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button><button class="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700">Create user</button></div></form>
     </div>
   </div>
 
@@ -239,7 +278,7 @@ require_once __DIR__ . '/../../includes/header.php';
 <div id="editUserModal" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="editUserTitle">
   <div class="w-full max-w-md rounded-2xl bg-white shadow-2xl" data-modal-panel>
     <div class="flex items-start justify-between border-b border-slate-100 px-6 py-5"><div><h2 id="editUserTitle" class="text-lg font-bold text-slate-900">Edit user</h2><p class="mt-1 text-sm text-slate-500">Update account details and permissions.</p></div><button type="button" data-close-modal class="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-    <form method="post" class="space-y-4 p-6"><input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>"><input type="hidden" name="action" value="update"><input id="editUserId" type="hidden" name="user_id"><label class="block"><span class="text-sm font-semibold text-slate-700">Full name</span><input id="editUserName" name="name" type="text" maxlength="120" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Email address</span><input id="editUserEmail" name="email" type="email" maxlength="180" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">New password <span class="font-normal text-slate-400">(optional)</span></span><input name="password" type="password" minlength="8" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Account role</span><select id="editUserRole" name="role" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><option value="user">User</option><option value="admin">Admin</option></select></label><label class="block"><span class="text-sm font-semibold text-slate-700">Account status</span><select id="editUserStatus" name="status" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><option value="active">Active</option><option value="inactive">Inactive</option></select></label><div class="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" data-close-modal class="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button><button class="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700">Save changes</button></div></form>
+    <form method="post" class="space-y-4 p-6"><input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>"><input type="hidden" name="action" value="update"><input id="editUserId" type="hidden" name="user_id"><label class="block"><span class="text-sm font-semibold text-slate-700">Full name</span><input id="editUserName" name="name" type="text" maxlength="120" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Email address</span><input id="editUserEmail" name="email" type="email" maxlength="180" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"></label><label class="block"><span class="text-sm font-semibold text-slate-700">Account role</span><select id="editUserRole" name="role" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><option value="user">User</option><option value="admin">Admin</option></select></label><label class="block"><span class="text-sm font-semibold text-slate-700">Account status</span><select id="editUserStatus" name="status" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"><option value="active">Active</option><option value="inactive">Inactive</option></select></label><div class="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" data-close-modal class="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button><button class="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-700">Save changes</button></div></form>
   </div>
 </div>
 <script>

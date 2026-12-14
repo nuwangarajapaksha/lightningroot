@@ -1,9 +1,9 @@
 <?php
 $pageTitle = 'About';
-$pageDescription = 'Explore LightningRoot capabilities: browser-based image analysis and file conversion are live, with scanning, editing, captions, subtitles, and API access planned.';
+$pageDescription = 'Explore LightningRoot capabilities: image analysis, file conversion, keyword generation, captions, and subtitles.';
 require_once __DIR__ . '/../includes/header.php';
 
-$live = ['Image Analysis Gauges', 'File Format Conversion', 'Histogram','RGB Histogram','Luma Histogram','Waveform Monitor','RGB Parade','Vectorscope','False Color','Zebra Pattern','Clipping Detection','Focus Peaking','Sharpness Meter','Blur Detection','Noise Meter','SNR Meter','Contrast Meter','Dynamic Range Meter','Color Distribution','Cumulative Histogram','FFT / Frequency Spectrum','Edge Detection','Gradient / Saliency Map'];
+$live = ['Image Analysis Gauges', 'File Format Conversion', 'Keyword & Hashtag Generator', 'Captions & Subtitles', 'Histogram','RGB Histogram','Luma Histogram','Waveform Monitor','RGB Parade','Vectorscope','False Color','Zebra Pattern','Clipping Detection','Focus Peaking','Sharpness Meter','Blur Detection','Noise Meter','SNR Meter','Contrast Meter','Dynamic Range Meter','Color Distribution','Cumulative Histogram','FFT / Frequency Spectrum','Edge Detection','Gradient / Saliency Map'];
 $categories = [
   // 'Histograms & Distributions' => ['Histogram','RGB Histogram','Luma Histogram','2D Histogram','Joint Histogram','Cumulative Histogram','CDF','Grayscale Histogram','Color Histogram','Color Distribution'],
   // 'Waveform & Scopes' => ['Waveform Monitor','Luma Waveform','RGB Waveform','YC Waveform','RGB Parade','Parade','YCbCr Parade','Vectorscope','YUV Vectorscope','Chroma Waveform','IRE Meter','Exposure Meter'],
@@ -14,7 +14,7 @@ $categories = [
   // 'Profiles & Curves' => ['Intensity Profile','Pixel-Value Plot','RGB Channel Profile','Gamma Curve','Tone Curve','Transfer Curve','Entropy Measurement','Contrast Measurement','Dynamic Range Measurement'],
   // 'Frequency Analysis' => ['Wavelet Analysis','FFT','Frequency Spectrum','Power Spectrum','Fourier Magnitude Spectrum'],
   // 'Maps & Vision' => ['Edge-Density Map','Gradient Magnitude','Heat Map','Saliency Map','Depth Map','Optical-Flow Visualization'],
-  'Services' => ['Image Analysis Gauges', 'File Format Conversion','Document Scanning','Image Editing','PDF Tools','API Access'],
+  'Services' => ['Image Analysis Gauges', 'File Format Conversion', 'Keyword & Hashtag Generator', 'Captions & Subtitles', 'Document Scanning', 'Image Editing', 'PDF Tools', 'API Access'],
 ];
 ?>
 <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -27,7 +27,7 @@ $categories = [
 
   <div class="max-w-3xl mx-auto mb-12">
     <h2 class="text-2xl font-bold text-slate-900 text-center mb-3">Capabilities and roadmap</h2>
-    <p class="text-center text-slate-600">21 gauges and common file conversion are live today. Other document services remain on the roadmap.</p>
+    <p class="text-center text-slate-600">Image analysis, file conversion, and Gemini-powered media tools are live. AI tools only send selected media to Google after you confirm.</p>
   </div>
 
   <div class="space-y-10">
